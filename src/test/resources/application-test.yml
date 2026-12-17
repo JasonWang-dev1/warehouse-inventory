@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: "${TEST_DB_URL:jdbc:mysql://localhost:3306/warehouse_inventory_test?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true}"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: "${DB_USERNAME:root}"
+    password: "${DB_PASSWORD:123456}"
+  sql:
+    init:
+      mode: always
+
+app:
+  scheduling:
+    enabled: false
+  seed-data:
+    enabled: false
