@@ -23,6 +23,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * 出库单登记、审核与撤销。
+ * 审核阶段通过数据库行锁串行化同一商品的扣减，确保库存不足时整单回滚。
+ */
 @Service
 public class OutboundService {
     private final OutboundOrderRepository orderRepository;
@@ -70,6 +74,7 @@ public class OutboundService {
             if (!product.isActive()) {
                 throw new BusinessException("商品【" + product.getName() + "】已归档，不能登记出库");
             }
+            // 登记阶段只做无锁预校验，改善交互；真正的并发安全校验发生在审核加锁之后。
             product.ensureCanDecrease(ValueUtils.quantity(line.quantity()));
         }
 
@@ -105,6 +110,7 @@ public class OutboundService {
         LocalDateTime now = LocalDateTime.now();
 
         for (OutboundOrderItem item : items) {
+            // 锁内重新读取库存，不能信任创建草稿时的库存快照。
             Product product = lockProduct(item.productId());
             if (!product.isActive()) {
                 throw new BusinessException("商品【" + product.getName() + "】已归档，无法审核出库单");
@@ -113,6 +119,7 @@ public class OutboundService {
             product.decreaseStock(item.quantity());
             BigDecimal cost = product.getUnitCost();
             productRepository.updateInventory(product);
+            // 出库成本取当前移动平均单位成本，销售单价仅保存在出库明细中用于业务金额统计。
             movementRepository.insert(
                     product.getId(), MovementType.OUTBOUND, item.quantity(), before,
                     product.getCurrentStock(), cost, ValueUtils.money(item.quantity().multiply(cost)),
@@ -136,12 +143,14 @@ public class OutboundService {
         LocalDateTime now = LocalDateTime.now();
         String reason = trimToNull(request.reason());
         if (order.status() == DocumentStatus.APPROVED) {
+            // 已审核出库单撤销会补回库存；按商品 ID 排序加锁可避免多明细并发死锁。
             List<OutboundOrderItem> items = sortedItems(id);
             List<Long> productIds = items.stream().map(OutboundOrderItem::productId).toList();
             for (OutboundOrderItem item : items) {
                 Product product = lockProduct(item.productId());
                 BigDecimal before = product.getCurrentStock();
                 BigDecimal cost = product.getUnitCost();
+                // 用当前平均成本补回，库存金额随数量回升，单位成本保持不变。
                 product.increaseStock(item.quantity(), cost);
                 productRepository.updateInventory(product);
                 movementRepository.insert(
@@ -197,6 +206,7 @@ public class OutboundService {
     }
 
     private Product lockProduct(Long id) {
+        // SELECT ... FOR UPDATE 会把当前事务与商品行绑定到提交或回滚。
         return productRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new BusinessException("商品不存在", HttpStatus.NOT_FOUND));
     }

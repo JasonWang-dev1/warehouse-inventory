@@ -23,6 +23,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * 入库单登记、审核与撤销。
+ * 主表、明细、库存、流水和预警更新均在同一事务中完成。
+ */
 @Service
 public class InboundService {
     private final InboundOrderRepository orderRepository;
@@ -63,6 +67,7 @@ public class InboundService {
         Set<Long> productIds = new HashSet<>();
         for (InboundDtos.LineRequest line : request.items()) {
             validateLine(line);
+            // 数据库明细表按 (order_id, product_id) 唯一，业务层先给出明确提示。
             if (!productIds.add(line.productId())) {
                 throw new BusinessException("同一张入库单不能重复选择同一商品");
             }
@@ -79,6 +84,7 @@ public class InboundService {
                 null, null, null, null, null
         );
         long orderId = orderRepository.insert(header);
+        // 主表与全部明细共用一个事务，任意明细写入失败都会回滚整张草稿单。
         for (InboundDtos.LineRequest line : request.items()) {
             BigDecimal quantity = ValueUtils.quantity(line.quantity());
             BigDecimal unitCost = ValueUtils.unitCost(line.unitCost());
@@ -93,6 +99,7 @@ public class InboundService {
     @Transactional
     public InboundDtos.OrderView approve(Long id, DocumentRequests.ActionRequest request) {
         String operator = requiredText(request == null ? null : request.operator(), "审核人不能为空");
+        // 锁定单据主表后再判断状态，防止同一入库单被并发审核两次。
         InboundOrder order = requireOrder(id, true);
         ensureDraft(order);
         List<InboundOrderItem> items = sortedItems(id);
@@ -100,6 +107,7 @@ public class InboundService {
         List<Long> productIds = items.stream().map(InboundOrderItem::productId).toList();
 
         for (InboundOrderItem item : items) {
+            // 多商品单据按商品 ID 固定顺序加行锁，避免与出库/盘点事务交叉等待。
             Product product = lockProduct(item.productId());
             if (!product.isActive()) {
                 throw new BusinessException("商品【" + product.getName() + "】已归档，无法审核入库单");
@@ -107,12 +115,14 @@ public class InboundService {
             BigDecimal before = product.getCurrentStock();
             product.increaseStock(item.quantity(), item.unitCost());
             productRepository.updateInventory(product);
+            // 流水保存变动前后库存，便于月报和追溯任意一次库存变化。
             movementRepository.insert(
                     product.getId(), MovementType.INBOUND, item.quantity(), before,
                     product.getCurrentStock(), item.unitCost(), item.amount(),
                     "INBOUND_ORDER", order.orderNo(), now, "入库单审核入账"
             );
         }
+        // 条件更新失败说明状态已被其他请求改变，抛出冲突并回滚此前库存更新。
         if (orderRepository.markApproved(id, operator, now) != 1) {
             throw new BusinessException("入库单状态已变化，请刷新后重试", HttpStatus.CONFLICT);
         }
@@ -130,12 +140,14 @@ public class InboundService {
         LocalDateTime now = LocalDateTime.now();
         String reason = trimToNull(request.reason());
         if (order.status() == DocumentStatus.APPROVED) {
+            // 已审核入库单撤销必须反向扣回库存，库存已被消耗时整单回滚拒绝撤销。
             List<InboundOrderItem> items = sortedItems(id);
             List<Long> productIds = items.stream().map(InboundOrderItem::productId).toList();
             for (InboundOrderItem item : items) {
                 Product product = lockProduct(item.productId());
                 BigDecimal before = product.getCurrentStock();
                 product.decreaseStock(item.quantity());
+                // 入库撤销按当前移动平均成本冲回，不再重算更早批次的历史成本。
                 BigDecimal reversalCost = product.getUnitCost();
                 productRepository.updateInventory(product);
                 movementRepository.insert(
@@ -151,6 +163,7 @@ public class InboundService {
             }
             alertService.refreshForProductIds(productIds);
         } else {
+            // 待审核草稿撤销不涉及库存，只更新单据状态。
             if (orderRepository.markCancelled(id, operator, now, reason) != 1) {
                 throw new BusinessException("入库单状态已变化，请刷新后重试", HttpStatus.CONFLICT);
             }

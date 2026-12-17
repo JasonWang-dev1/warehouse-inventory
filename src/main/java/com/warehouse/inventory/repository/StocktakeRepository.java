@@ -139,6 +139,7 @@ public class StocktakeRepository {
     }
 
     public int markApproved(Long id, String operator, LocalDateTime auditedAt) {
+        // 仅待审核盘点单可变为已审核，防止并发重复校准库存。
         return jdbcTemplate.update("""
                 UPDATE stocktake_orders
                    SET status = 'APPROVED', audited_by = ?, audited_at = ?
@@ -147,6 +148,7 @@ public class StocktakeRepository {
     }
 
     public int markCancelled(Long id, String operator, LocalDateTime cancelledAt, String reason) {
+        // 已审核盘点单不允许撤销，因此条件只匹配 DRAFT。
         return jdbcTemplate.update("""
                 UPDATE stocktake_orders
                    SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = ?, cancel_reason = ?

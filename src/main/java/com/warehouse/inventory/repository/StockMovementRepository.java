@@ -60,6 +60,7 @@ public class StockMovementRepository {
                                       int offset, int limit) {
         QueryParts parts = queryParts(productId, type, fromInclusive, toExclusive);
         List<Object> args = new ArrayList<>(parts.args());
+        // 列表与总数共用同一组 WHERE 条件，保证分页总数和实际查询结果一致。
         args.add(limit);
         args.add(offset);
         return jdbcTemplate.query(parts.selectSql() + " ORDER BY m.occurred_at DESC, m.id DESC LIMIT ? OFFSET ?",
@@ -87,6 +88,7 @@ public class StockMovementRepository {
 
     private QueryParts queryParts(Long productId, MovementType type,
                                   LocalDateTime fromInclusive, LocalDateTime toExclusive) {
+        // 复用同一套动态条件生成列表 SQL、计数 SQL 与参数列表，避免两处筛选口径漂移。
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
         if (productId != null) {

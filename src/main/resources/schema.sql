@@ -1,3 +1,4 @@
+-- 账号与登录会话：密码保存 PBKDF2 摘要，会话表只保存随机令牌的 SHA-256 摘要。
 CREATE TABLE IF NOT EXISTS app_users (
     id BIGINT NOT NULL AUTO_INCREMENT,
     username VARCHAR(40) NOT NULL,
@@ -11,6 +12,7 @@ CREATE TABLE IF NOT EXISTS app_users (
     CONSTRAINT ck_app_users_role CHECK (role IN ('ADMIN', 'OPERATOR'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 一个用户可同时拥有多个设备会话；过期会话由 AuthService 在登录时清理。
 CREATE TABLE IF NOT EXISTS user_sessions (
     token_hash VARCHAR(64) NOT NULL,
     user_id BIGINT NOT NULL,
@@ -22,6 +24,7 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     CONSTRAINT fk_user_sessions_user FOREIGN KEY (user_id) REFERENCES app_users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 商品档案：current_stock 与 unit_cost 只能通过 Product 领域方法和库存业务更新。
 CREATE TABLE IF NOT EXISTS products (
     id BIGINT NOT NULL AUTO_INCREMENT,
     code VARCHAR(50) NOT NULL,
@@ -42,6 +45,7 @@ CREATE TABLE IF NOT EXISTS products (
     CONSTRAINT ck_products_unit_cost CHECK (unit_cost >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 入库单采用“主表 + 明细表”，状态机为 DRAFT -> APPROVED -> CANCELLED。
 CREATE TABLE IF NOT EXISTS inbound_orders (
     id BIGINT NOT NULL AUTO_INCREMENT,
     order_no VARCHAR(40) NOT NULL,
@@ -61,6 +65,7 @@ CREATE TABLE IF NOT EXISTS inbound_orders (
     CONSTRAINT ck_inbound_status CHECK (status IN ('DRAFT', 'APPROVED', 'CANCELLED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 同一入库单不允许重复选择同一商品，避免审核时出现同商品多行更新歧义。
 CREATE TABLE IF NOT EXISTS inbound_order_items (
     id BIGINT NOT NULL AUTO_INCREMENT,
     order_id BIGINT NOT NULL,
@@ -78,6 +83,7 @@ CREATE TABLE IF NOT EXISTS inbound_order_items (
     CONSTRAINT ck_inbound_item_cost CHECK (unit_cost >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 出库单与入库单结构对称；审核时明细按 product_id 排序后再锁定商品行。
 CREATE TABLE IF NOT EXISTS outbound_orders (
     id BIGINT NOT NULL AUTO_INCREMENT,
     order_no VARCHAR(40) NOT NULL,
@@ -97,6 +103,7 @@ CREATE TABLE IF NOT EXISTS outbound_orders (
     CONSTRAINT ck_outbound_status CHECK (status IN ('DRAFT', 'APPROVED', 'CANCELLED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 出库明细的 unit_price 是销售单价；库存金额仍按商品移动平均成本核算。
 CREATE TABLE IF NOT EXISTS outbound_order_items (
     id BIGINT NOT NULL AUTO_INCREMENT,
     order_id BIGINT NOT NULL,
@@ -114,6 +121,7 @@ CREATE TABLE IF NOT EXISTS outbound_order_items (
     CONSTRAINT ck_outbound_item_price CHECK (unit_price >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 盘点单：创建时记录账面快照，审核时按最新账面库存重新计算差异。
 CREATE TABLE IF NOT EXISTS stocktake_orders (
     id BIGINT NOT NULL AUTO_INCREMENT,
     order_no VARCHAR(40) NOT NULL,
@@ -133,6 +141,7 @@ CREATE TABLE IF NOT EXISTS stocktake_orders (
     CONSTRAINT ck_stocktake_status CHECK (status IN ('DRAFT', 'APPROVED', 'CANCELLED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- difference_quantity = actual_quantity - book_quantity，正数盘盈、负数盘亏。
 CREATE TABLE IF NOT EXISTS stocktake_items (
     id BIGINT NOT NULL AUTO_INCREMENT,
     stocktake_id BIGINT NOT NULL,
@@ -149,6 +158,7 @@ CREATE TABLE IF NOT EXISTS stocktake_items (
     CONSTRAINT ck_stocktake_actual_qty CHECK (actual_quantity >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 库存流水是不可变账本：记录每次变动的方向、前后库存、成本、金额和来源单据。
 CREATE TABLE IF NOT EXISTS stock_movements (
     id BIGINT NOT NULL AUTO_INCREMENT,
     product_id BIGINT NOT NULL,
@@ -174,6 +184,7 @@ CREATE TABLE IF NOT EXISTS stock_movements (
     CONSTRAINT ck_movements_cost CHECK (unit_cost >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 每个商品最多一条预警记录，在 OPEN 与 RESOLVED 之间复用。
 CREATE TABLE IF NOT EXISTS inventory_alerts (
     id BIGINT NOT NULL AUTO_INCREMENT,
     product_id BIGINT NOT NULL,

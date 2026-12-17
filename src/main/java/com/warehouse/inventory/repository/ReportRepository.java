@@ -32,6 +32,8 @@ public class ReportRepository {
     public List<MonthlyInventoryRow> monthlyRows(LocalDateTime monthStart, LocalDateTime monthEnd) {
         Timestamp start = Timestamp.valueOf(monthStart);
         Timestamp end = Timestamp.valueOf(monthEnd);
+        // 一次扫描同时算出期初、本期入库、本期出库：
+        // opening 统计月初前的 IN-OUT 净额；inbound/outbound 只统计 [monthStart, monthEnd) 内的对应方向。
         return jdbcTemplate.query("""
                 SELECT p.id AS product_id, p.code AS product_code, p.name AS product_name,
                        p.specification, p.unit, p.unit_cost,

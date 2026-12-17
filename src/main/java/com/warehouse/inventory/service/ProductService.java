@@ -18,6 +18,10 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * 商品档案业务入口。
+ * 负责编码唯一性、期初库存建账、安全库存变更和商品启停，库存数量本身由 Product 领域方法维护。
+ */
 @Service
 public class ProductService {
     private final ProductRepository productRepository;
@@ -70,6 +74,7 @@ public class ProductService {
         );
         productRepository.insert(product);
 
+        // 期初库存与商品档案在同一事务内写入，确保“有库存必有来源流水”。
         if (initialStock.signum() > 0) {
             BigDecimal amount = ValueUtils.money(initialStock.multiply(unitCost));
             movementRepository.insert(
@@ -78,6 +83,7 @@ public class ProductService {
                     "PRODUCT", product.getCode(), product.getCreatedAt(), "商品建档期初库存"
             );
         }
+        // 安全库存可能在建立档案或修改档案后触发预警，因此立即刷新该商品预警状态。
         alertService.refreshForProductIds(List.of(product.getId()));
         return ProductDtos.Response.from(requireProduct(product.getId()));
     }
@@ -102,6 +108,7 @@ public class ProductService {
     @Transactional
     public void archive(Long id) {
         Product product = requireProduct(id);
+        // 领域层先阻止有库存商品归档，业务层再阻止存在待审核单据的商品归档。
         product.archive();
         if (inboundOrderRepository.existsDraftByProductId(id)
                 || outboundOrderRepository.existsDraftByProductId(id)
@@ -109,6 +116,7 @@ public class ProductService {
             throw new BusinessException("该商品存在未审核单据，不能删除商品档案");
         }
         productRepository.updateActive(id, false);
+        // 商品归档后不再参与预警，刷新状态可将原有 OPEN 预警关闭。
         alertService.refreshForProductIds(List.of(id));
     }
 

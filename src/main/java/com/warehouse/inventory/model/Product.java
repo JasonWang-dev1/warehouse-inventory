@@ -73,6 +73,7 @@ public class Product {
         BigDecimal cost = nonNegative(inboundUnitCost, "入库单价不能小于 0").setScale(4, RoundingMode.HALF_UP);
         BigDecimal oldStock = currentStock;
         BigDecimal newStock = oldStock.add(qty);
+        // 移动加权平均：(原库存金额 + 本次入库金额) / 入库后总数量。
         BigDecimal oldValue = oldStock.multiply(unitCost);
         BigDecimal inboundValue = qty.multiply(cost);
         this.unitCost = oldValue.add(inboundValue).divide(newStock, 4, RoundingMode.HALF_UP);
@@ -84,6 +85,7 @@ public class Product {
         if (qty.signum() <= 0) {
             throw new BusinessException("出库数量必须大于 0");
         }
+        // 先校验再修改，库存不足时原对象状态保持不变。
         ensureCanDecrease(qty);
         this.currentStock = currentStock.subtract(qty);
     }
@@ -93,6 +95,7 @@ public class Product {
         if (qty.signum() <= 0) {
             throw new BusinessException("出库数量必须大于 0");
         }
+        // 此方法也可在登记待审核出库单时做预校验，不产生库存变更。
         if (currentStock.compareTo(qty) < 0) {
             throw new BusinessException(
                     "商品【" + name + "】库存不足：当前 " + plain(currentStock)
@@ -105,16 +108,19 @@ public class Product {
      */
     public BigDecimal reconcileTo(BigDecimal actualQuantity) {
         BigDecimal actual = nonNegative(actualQuantity, "实盘数量不能小于 0").setScale(3, RoundingMode.HALF_UP);
+        // 正数表示盘盈，负数表示盘亏，调用方据此选择对应的流水类型。
         BigDecimal difference = actual.subtract(currentStock);
         this.currentStock = actual;
         return difference;
     }
 
     public boolean isLowStock() {
+        // 安全库存为 0 表示不启用预警，因此 0 库存也不应自动标记为低库存。
         return safetyStock.signum() > 0 && currentStock.compareTo(safetyStock) < 0;
     }
 
     public void archive() {
+        // 有库存的商品直接归档会造成账面库存无法追溯，必须先清零或通过业务出库。
         if (currentStock.signum() > 0) {
             throw new BusinessException("当前库存不为 0，不能删除商品档案");
         }

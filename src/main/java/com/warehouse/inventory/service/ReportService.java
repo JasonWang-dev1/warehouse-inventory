@@ -16,6 +16,10 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * 月度进销存报表与仪表盘趋势计算。
+ * 库存流水按方向汇总期初、本期入库和本期出库，再按流水恒等式计算期末库存。
+ */
 @Service
 public class ReportService {
     private final ReportRepository reportRepository;
@@ -45,6 +49,7 @@ public class ReportService {
         }
         YearMonth current = YearMonth.now();
         List<ReportDtos.TrendPoint> result = new ArrayList<>();
+        // 从较早月份遍历到当前月，返回结果可直接作为前端图表的从左到右时间轴。
         for (int offset = months - 1; offset >= 0; offset--) {
             YearMonth month = current.minusMonths(offset);
             ReportDtos.MonthlyReport report = buildMonthly(month);
@@ -57,6 +62,7 @@ public class ReportService {
     }
 
     private ReportDtos.MonthlyReport buildMonthly(YearMonth month) {
+        // 使用左闭右开区间 [月初, 下月初)，避免月底最后一秒的数据被遗漏或重复统计。
         LocalDateTime start = month.atDay(1).atStartOfDay();
         LocalDateTime endExclusive = month.plusMonths(1).atDay(1).atStartOfDay();
         List<MonthlyInventoryRow> source = reportRepository.monthlyRows(start, endExclusive);
@@ -72,7 +78,9 @@ public class ReportService {
             BigDecimal opening = ValueUtils.quantity(item.openingQuantity());
             BigDecimal inbound = ValueUtils.quantity(item.inboundQuantity());
             BigDecimal outbound = ValueUtils.quantity(item.outboundQuantity());
+            // 期末库存必须满足：期初 + 本期入库 - 本期出库。
             BigDecimal closing = ValueUtils.quantity(opening.add(inbound).subtract(outbound));
+            // 库存金额按当前移动平均单位成本估值，便于和仪表盘库存金额口径保持一致。
             BigDecimal closingAmount = ValueUtils.money(closing.multiply(ValueUtils.unitCost(item.unitCost())));
             rows.add(new ReportDtos.Row(
                     item.productId(), item.productCode(), item.productName(), item.specification(),

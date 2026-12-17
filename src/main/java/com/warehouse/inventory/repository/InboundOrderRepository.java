@@ -131,6 +131,7 @@ public class InboundOrderRepository {
     }
 
     public int markApproved(Long id, String operator, LocalDateTime auditedAt) {
+        // 条件更新是并发兜底：只有仍处于 DRAFT 的单据才会返回受影响行数 1。
         return jdbcTemplate.update("""
                 UPDATE inbound_orders
                    SET status = 'APPROVED', audited_by = ?, audited_at = ?
@@ -139,6 +140,7 @@ public class InboundOrderRepository {
     }
 
     public int markCancelled(Long id, String operator, LocalDateTime cancelledAt, String reason) {
+        // 允许草稿撤销，也允许已审核单据通过冲回流程后更新为 CANCELLED。
         return jdbcTemplate.update("""
                 UPDATE inbound_orders
                    SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = ?, cancel_reason = ?

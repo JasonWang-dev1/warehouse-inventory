@@ -45,6 +45,7 @@ public class ProductRepository {
     }
 
     public List<Product> search(String keyword, Boolean active) {
+        // 按非空条件动态拼接 SQL；所有用户输入都通过占位符绑定，防止 SQL 注入。
         StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM products WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
@@ -83,6 +84,7 @@ public class ProductRepository {
     }
 
     public Optional<Product> findByIdForUpdate(Long id) {
+        // MySQL InnoDB 行级排他锁；必须在调用方事务中执行，锁到事务提交或回滚后释放。
         List<Product> rows = jdbcTemplate.query(
                 "SELECT " + COLUMNS + " FROM products WHERE id = ? FOR UPDATE",
                 ROW_MAPPER, id

@@ -23,6 +23,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * 库存盘点业务。
+ * 创建时记录账面快照与实盘差异，审核时按最新账面库存重新计算并校准。
+ */
 @Service
 public class StocktakeService {
     private final StocktakeRepository stocktakeRepository;
@@ -86,6 +90,7 @@ public class StocktakeService {
                 null, null, null, null, null
         );
         long stocktakeId = stocktakeRepository.insert(header);
+        // 草稿阶段记录账面快照，便于审核前查看当时计算结果。
         for (StocktakeDtos.ItemRequest item : request.items()) {
             Product product = requireProduct(item.productId());
             BigDecimal book = ValueUtils.quantity(product.getCurrentStock());
@@ -109,6 +114,7 @@ public class StocktakeService {
         LocalDateTime now = LocalDateTime.now();
 
         for (StocktakeItem item : items) {
+            // 创建单据后可能又发生出入库，因此审核时必须在行锁内重新读取最新账面库存。
             Product product = lockProduct(item.productId());
             if (!product.isActive()) {
                 throw new BusinessException("商品【" + product.getName() + "】已归档，无法审核盘点单");
@@ -120,6 +126,7 @@ public class StocktakeService {
             productRepository.updateInventory(product);
             stocktakeRepository.updateItemQuantities(item.id(), before, actual, difference);
             if (difference.signum() != 0) {
+                // 正差异生成盘盈流水，负差异生成盘亏流水；零差异只校准不生成流水。
                 MovementType type = difference.signum() > 0
                         ? MovementType.STOCKTAKE_GAIN
                         : MovementType.STOCKTAKE_LOSS;
@@ -143,6 +150,7 @@ public class StocktakeService {
     public StocktakeDtos.OrderView cancel(Long id, DocumentRequests.CancelRequest request) {
         String operator = requiredText(request == null ? null : request.operator(), "操作人不能为空");
         StocktakeOrder order = requireOrder(id, true);
+        // 已审核盘点会直接覆盖库存；若允许撤销，可能覆盖审核之后发生的正常出入库。
         ensureDraft(order, "只有待审核的盘点单可以撤销");
         String reason = request.reason() == null || request.reason().isBlank() ? null : request.reason().trim();
         if (stocktakeRepository.markCancelled(id, operator, LocalDateTime.now(), reason) != 1) {

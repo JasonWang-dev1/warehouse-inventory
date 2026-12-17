@@ -18,10 +18,15 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+/**
+ * 账号注册、登录与会话管理。
+ * 密码只以加盐摘要保存；会话表只保存随机令牌的 SHA-256 摘要。
+ */
 @Service
 public class AuthService {
     private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-z0-9_]{3,30}$");
     private static final int SESSION_DAYS = 7;
+    // 用户不存在时也执行一次同等成本的摘要校验，降低通过响应耗时枚举用户名的风险。
     private static final String DUMMY_SALT = Base64.getEncoder()
             .encodeToString("warehouse-dummy!".getBytes(StandardCharsets.UTF_8));
     private static final String DUMMY_HASH = PasswordUtil.hashPassword("invalid-password", DUMMY_SALT);
@@ -51,10 +56,12 @@ public class AuthService {
         }
         AppUser user;
         try {
+            // 业务层先检查重名，数据库唯一索引负责处理并发注册时的最终冲突。
             user = createUser(username, request.password(), displayName, "OPERATOR");
         } catch (DataIntegrityViolationException ex) {
             throw new BusinessException("用户名已存在", HttpStatus.CONFLICT);
         }
+        // 注册成功后直接创建会话，前端无需再发起一次登录请求。
         return createSession(user);
     }
 
@@ -70,6 +77,7 @@ public class AuthService {
             PasswordUtil.matches(request.password(), DUMMY_SALT, DUMMY_HASH);
             throw new BusinessException("用户名或密码错误", HttpStatus.UNAUTHORIZED);
         }
+        // 用户名不存在与密码错误返回同一提示，避免泄露账号是否已注册。
         if (!PasswordUtil.matches(request.password(), user.passwordSalt(), user.passwordHash())) {
             throw new BusinessException("用户名或密码错误", HttpStatus.UNAUTHORIZED);
         }
@@ -82,6 +90,7 @@ public class AuthService {
         if (rawToken == null || rawToken.isBlank()) {
             return Optional.empty();
         }
+        // 客户端持有原始令牌，服务端只按摘要查找未过期会话。
         String tokenHash = PasswordUtil.sha256Hex(rawToken);
         return sessionRepository.findValid(tokenHash, LocalDateTime.now())
                 .map(session -> AuthDtos.UserView.from(session.user()));
@@ -116,11 +125,13 @@ public class AuthService {
     }
 
     private AuthDtos.AuthResponse createSession(AppUser user) {
+        // 原始令牌仅在本次响应中返回，数据库持久化的是不可逆摘要。
         String rawToken = PasswordUtil.generateSessionToken();
         String tokenHash = PasswordUtil.sha256Hex(rawToken);
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime expiresAt = now.plusDays(SESSION_DAYS);
         sessionRepository.insert(tokenHash, user.id(), expiresAt, now);
+        // 返回给前端的会话对象包含原始令牌、过期时间和当前用户信息。
         return new AuthDtos.AuthResponse(rawToken, expiresAt, AuthDtos.UserView.from(user));
     }
 

@@ -17,6 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * 仪表盘聚合服务。
+ * 一次性汇总库存规模、低库存、待审核单据、最近流水与近 6 个月趋势。
+ */
 @Service
 public class DashboardService {
     private final ProductRepository productRepository;
@@ -50,6 +54,7 @@ public class DashboardService {
         BigDecimal totalValue = BigDecimal.ZERO;
         long lowStock = 0;
         for (Product product : products) {
+            // 仪表盘库存金额使用“当前库存 × 当前移动平均成本”，与月报期末金额口径一致。
             totalQuantity = totalQuantity.add(product.getCurrentStock());
             totalValue = totalValue.add(product.getCurrentStock().multiply(product.getUnitCost()));
             if (product.isLowStock()) {
@@ -57,6 +62,7 @@ public class DashboardService {
             }
         }
         List<AlertDtos.View> alerts = alertService.list(true).stream()
+                // 仪表盘只展示缺口最大的前 5 条预警，完整列表在预警页面查看。
                 .limit(5)
                 .map(AlertDtos.View::from)
                 .toList();

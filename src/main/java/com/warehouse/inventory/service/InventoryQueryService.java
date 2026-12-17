@@ -13,6 +13,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * 库存流水分页查询与预警查询服务。
+ * 日期筛选使用 [from, to + 1 day) 区间，保证结束日期当天的数据也被包含。
+ */
 @Service
 public class InventoryQueryService {
     private final StockMovementRepository movementRepository;
@@ -36,6 +40,7 @@ public class InventoryQueryService {
         if (from != null && to != null && from.isAfter(to)) {
             throw new BusinessException("开始日期不能晚于结束日期");
         }
+        // 前端传入的是日期，数据库保存的是时间戳，这里统一转换为左闭右开时间范围。
         LocalDateTime fromTime = from == null ? null : from.atStartOfDay();
         LocalDateTime toTime = to == null ? null : to.plusDays(1).atStartOfDay();
         long total = movementRepository.count(productId, type, fromTime, toTime);

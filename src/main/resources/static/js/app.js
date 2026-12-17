@@ -83,6 +83,7 @@
   const currentOperator = () =>
     state.user?.displayName || state.user?.username || '仓库管理员';
 
+  // 登录状态同时保存在内存和 localStorage，刷新页面后由 /api/auth/me 校验令牌有效性。
   function saveAuth(auth) {
     state.token = auth.token;
     state.user = auth.user;
@@ -168,6 +169,7 @@
   async function api(path, options = {}) {
     const { method = 'GET', body, auth = true } = options;
     const headers = {};
+    // 除登录/注册外，所有请求自动携带会话令牌。
     if (auth && state.token) headers.Authorization = `Bearer ${state.token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     let response;
@@ -181,6 +183,7 @@
     if (!response.ok || !payload || payload.success === false) {
       const failure = new Error(payload?.message || `请求失败（${response.status}）`);
       failure.status = response.status;
+      // 会话过期时立即清理本地登录态并切回登录页，避免后续页面继续发起无效请求。
       if (response.status === 401 && auth) {
         clearAuth();
         renderApp();
@@ -936,6 +939,7 @@
   }
 
   async function reloadView(showLoading = true) {
+    // 未登录时不加载任何业务接口，统一由 renderApp() 显示登录注册页。
     if (!state.user) {
       state.loading = false;
       renderApp();
@@ -965,6 +969,7 @@
   }
 
   async function loadRoute() {
+    // 每个页面只在这里集中拉取所需数据，渲染函数保持无副作用。
     switch (state.route) {
       case 'dashboard': {
         const result = await api('/api/dashboard');
@@ -1035,6 +1040,7 @@
   }
 
   function bindEvents() {
+    // 页面会整体重绘，因此事件统一委托在 document 上，避免重复绑定和失效引用。
     document.addEventListener('click', async (event) => {
       const target = event.target.closest('[data-action]');
       if (!target) return;
@@ -1306,6 +1312,7 @@
       body = { username, password };
     }
     const result = await api(`/api/auth/${mode}`, { method: 'POST', body, auth: false });
+    // 注册/登录接口都会返回可直接使用的会话，保存后立即加载当前业务页面。
     saveAuth(result.data);
     state.authMode = 'login';
     state.error = '';
@@ -1511,6 +1518,7 @@
   async function submitOrderForm(form) {
     const kind = form.dataset.kind;
     const fd = new FormData(form);
+    // 明细行由动态表单生成，提交前统一转换为后端 DTO 结构。
     const items = collectOrderItems(kind);
     const isInbound = kind === 'inbound';
     await api(`/api/${kind}-orders`, {
@@ -1580,6 +1588,7 @@
   }
 
   function openApproveConfirm(kind, view) {
+    // 审核是不可逆的库存入账动作，先展示后果说明，再由用户二次确认。
     const message = kind === 'stocktake'
       ? `审核盘点单 ${view.order.orderNo} 后，系统将按实盘数量校准库存并写入盘盈/盘亏流水，是否继续？`
       : kind === 'inbound'
@@ -1626,6 +1635,7 @@
   async function submitCancelForm(form) {
     const kind = form.dataset.kind;
     const reason = String(new FormData(form).get('reason') || '').trim();
+    // 已审核单据的反向库存调整由后端在单个事务中完成，前端只提交撤销原因和当前操作人。
     await api(`${apiBase(kind)}/${form.dataset.id}/cancel`, {
       method: 'POST', body: { operator: currentOperator(), reason }
     });
@@ -1708,6 +1718,7 @@
 
   function updateStocktakeRow(row, resetActual) {
     if (!row) return;
+    // 账面库存取当前加载的商品快照；审核时后端还会在行锁内重新读取最新库存。
     const productId = row.querySelector('[data-role="stocktake-product"]')?.value;
     const product = state.activeProducts.find((item) => String(item.id) === productId);
     const bookEl = row.querySelector('[data-role="book"]');
@@ -1732,6 +1743,7 @@
       return;
     }
     const diff = Number((actual - book).toFixed(3));
+    // 正数显示盘盈样式，负数显示盘亏样式，便于录入时即时发现异常数量。
     diffEl.textContent = `${diff > 0 ? '+' : ''}${num(diff)}`;
     diffEl.className = `diff-preview ${diff > 0 ? 'gain' : diff < 0 ? 'loss' : 'zero'}`;
   }
@@ -1752,6 +1764,7 @@
 
   async function submitStocktakeForm(form) {
     const fd = new FormData(form);
+    // 创建盘点单即提交实盘数量，后端据此生成账面快照和初始盈亏差异。
     await api('/api/stocktakes', {
       method: 'POST',
       body: {
@@ -1825,6 +1838,7 @@
   function exportReportCsv() {
     const data = state.report.data;
     if (!data) return;
+    // CSV 单元格统一加双引号并转义内部引号，避免商品名称中的逗号破坏列结构。
     const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
     const lines = [
       ['商品编码', '商品名称', '规格', '单位', '单位成本', '期初库存', '本期入库', '本期出库', '期末库存', '库存金额'],
@@ -1834,6 +1848,7 @@
         row.closingQuantity, row.closingAmount
       ])
     ];
+    // 开头添加 UTF-8 BOM，确保 Excel 直接打开中文 CSV 时不会乱码。
     const csv = '\uFEFF' + lines.map((line) => line.map(csvCell).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -1864,6 +1879,7 @@
       await reloadView(true);
     });
     bindEvents();
+    // 有本地令牌时先向后端确认会话是否仍有效，再决定进入工作台或登录页。
     if (state.token) {
       state.authChecking = true;
       renderApp();
